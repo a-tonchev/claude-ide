@@ -524,10 +524,13 @@ const InstanceManager = {
       console.error('MCP setup warning:', e.message);
     }
 
+    // Without lab auth there is no service token; an undefined env value would reach the
+    // child as the string "undefined" on Linux and fail the API's token check.
+    const mcpToken = LabAuth.issueServiceToken({ instanceId: id, projectId });
     const extraEnv = {
       INSTANCE_ID: id,
       PROJECT_ID: projectId,
-      CLAUDE_IDE_MCP_TOKEN: LabAuth.issueServiceToken({ instanceId: id, projectId }),
+      ...(mcpToken ? { CLAUDE_IDE_MCP_TOKEN: mcpToken } : {}),
     };
     let ptyProcess;
     try {
@@ -615,11 +618,12 @@ const InstanceManager = {
       'After reading, call getObserver() to load your persistent state.',
     ].join('\n');
 
+    const observerToken = LabAuth.issueServiceToken({ instanceId: id, projectId: observerId, observerId });
     const extraEnv = {
       INSTANCE_ID: id,
       PROJECT_ID: observerId,
       OBSERVER_ID: observerId,
-      CLAUDE_IDE_MCP_TOKEN: LabAuth.issueServiceToken({ instanceId: id, projectId: observerId, observerId }),
+      ...(observerToken ? { CLAUDE_IDE_MCP_TOKEN: observerToken } : {}),
       CLAUDE_IDE_SYSTEM_PROMPT: observerSystemPrompt,
     };
     let ptyProcess;
