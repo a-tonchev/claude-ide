@@ -43,8 +43,8 @@ try {
 }
 
 // Leftovers from earlier runs (MCP servers, ownerless chrome-devtools-mcp, WSL terminal
-// programs), cleaned up in the background.
-InstanceManager.sweepStartupOrphans();
+// programs). Clear stored PIDs before accepting resumes.
+await InstanceManager.sweepStartupOrphans();
 
 // Nothing runs yet, so empty unreferenced drafts and feed items without an instance are leftovers.
 InstanceStore.deleteUnreferencedDraftGroups()

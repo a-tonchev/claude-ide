@@ -84,9 +84,24 @@ export async function readProcessTableAsync() {
   }
 }
 
+export function backendPids(table) {
+  const parents = new Map(table.map(p => [p.pid, p.ppid]));
+  const protectedPids = new Set([0, 1]);
+  let pid = process.pid;
+  while (pid && !protectedPids.has(pid)) {
+    protectedPids.add(pid);
+    pid = parents.get(pid) || (pid === process.pid ? process.ppid : null);
+  }
+  protectedPids.add(process.ppid);
+  return protectedPids;
+}
+
 export function descendantsOf(rootPid, table) {
+  const created = new Map(table.map(p => [p.pid, p.created]));
   const childMap = new Map();
   for (const p of table) {
+    // A Windows child can still point at an earlier owner of the parent PID.
+    if (p.created && created.get(p.ppid) > p.created) continue;
     if (!childMap.has(p.ppid)) childMap.set(p.ppid, []);
     childMap.get(p.ppid).push(p.pid);
   }
@@ -162,7 +177,9 @@ export function selectMcpOrphans(table, { ownServerPath, excludeRootPids = [] })
 
 function killOrphans(table, options) {
   const killed = [];
+  const protectedPids = backendPids(table);
   for (const p of selectMcpOrphans(table, options)) {
+    if (protectedPids.has(p.pid)) continue;
     if (killPid(p.pid)) killed.push({ pid: p.pid, cmd: p.cmd.slice(0, 100) });
   }
   return killed;

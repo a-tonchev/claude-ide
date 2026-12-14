@@ -24,6 +24,9 @@ to the dashboard over uWebSockets.js. Built on rest-api-boilerplate.
 ## Modules (src/modules/)
 - `instanceManager/InstanceManager.js` — running instances (process + live state in memory), spawn, resume, stop
 - `instanceManager/processSweep.js` — process tables and this install's MCP orphan sweep
+- `instanceManager/pidTracking.js` — every 30 s, save descendant PIDs and creation times in
+  `instances` (temporary records for terminals). Stop and PTY exit clean up survivors. Startup
+  requires a known matching creation time. Execution profiles use service cgroups instead.
 - `instanceManager/sessionFiles.js` — Claude transcripts and Codex session detection, for resume
 - `instanceManager/wslCleanup.js` — marker-based cleanup of the programs WSL terminals start
 - `instanceManager/codexLauncher.js` — Codex invocation-scoped MCP config

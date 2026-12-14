@@ -13,8 +13,9 @@ import FileStore from '#modules/files/FileStore';
 import LabAuth from '#modules/labAuth/LabAuth';
 import { resolveExecutionProfile, profileLaunch, queryProfileSession, stopProfile, sweepProfileServices } from './executionProfiles.js';
 import {
-  descendantsOf, killPids, readProcessTable, readProcessTableAsync, sweepMcpOrphansAsync,
+  backendPids, descendantsOf, readProcessTable, readProcessTableAsync, sweepMcpOrphansAsync,
 } from './processSweep.js';
+import { cleanExited, cleanStartup, sampleInstances } from './pidTracking.js';
 import { buildCodexArgs, resolveCodexCommand } from './codexLauncher.js';
 import { claudeArgv, claudeWindowsCommand } from './claudeLaunch.js';
 import { renameTarget, sessionNameArgs } from './sessionName.js';
@@ -369,18 +370,39 @@ function spawnTerminal(shell, command, cwd, wslMarker = null) {
   });
 }
 
-// Terminals have no session to resume, so only AI instances get a record.
+// Terminals have only temporary PID records, never a session to resume.
 const isRemembered = instance => instance.type === 'claude' || instance.type === 'observer';
 
 // Record writes for one instance run in order, so an update never lands before
 // the insert it depends on. A failed write is logged; the instance keeps running.
 function persist(instance, write) {
   if (!isRemembered(instance)) return Promise.resolve();
+  return queueWrite(instance, write);
+}
+
+function queueWrite(instance, write) {
   instance.persistChain = (instance.persistChain || Promise.resolve())
     .then(write)
     .catch(err => console.error(`[instance ${instance.id}] record not saved:`, err.message));
   return instance.persistChain;
 }
+
+function saveTrackedPids(instance, trackedPids) {
+  return queueWrite(instance, () => InstanceStore.saveTrackedPids(instance, trackedPids));
+}
+
+let sampling = false;
+setInterval(async () => {
+  if (sampling) return;
+  sampling = true;
+  try {
+    await sampleInstances(instances, saveTrackedPids);
+  } catch (err) {
+    console.error('[instances] PID tracking failed:', err.message);
+  } finally {
+    sampling = false;
+  }
+}, 30000).unref();
 
 // Insert the record of a new instance, or refresh the remembered one it resumes.
 function persistStart(instance, flagIds = []) {
@@ -400,6 +422,7 @@ function persistStart(instance, flagIds = []) {
     pendingInput: null,
     resumeError: null,
     startedAt: instance.startedAt,
+    ...(!instance.executionProfileId && { trackedPids: [] }),
   };
   return persist(instance, () => (instance.resumed
     ? InstanceStore.updateRecord(instance.id, { ...fields, lastActiveAt: instance.startedAt })
@@ -449,19 +472,26 @@ function killPty(ptyProcess) {
 // Force-kill an instance's tree after `graceMs`, plus every descendant from the snapshot:
 // tree-kill walks parent→child links and misses grandchildren (e.g. MCP servers spawned
 // by Claude Code) that get reparented during the kill. The snapshot is just a PID list.
-function terminate(instance, descendants, graceMs) {
+function terminate(instance, table, graceMs) {
   const { pid } = instance.pty;
+  const descendants = pid ? descendantsOf(pid, table) : [];
+  const protectedPids = backendPids(table);
+  // Don't let tree-kill bypass an identity mismatch in the snapshot.
+  const recorded = new Map(instance.trackedPids?.map(p => [p.pid, p.created]));
+  const created = new Map(table.map(p => [p.pid, p.created]));
+  const unsafeTree = protectedPids.has(pid) || descendants.some(child => (
+    protectedPids.has(child) || (recorded.has(child) && recorded.get(child) !== created.get(child))
+  ));
   setTimeout(() => {
     try {
-      if (pid) {
+      if (pid && !unsafeTree) {
         treeKill(pid, 'SIGKILL', () => {});
       }
     } catch (e) { /* ignore */ }
+    // The PTY handle always points at our own process, so the root is killed even when
+    // tree-kill is skipped; leaving it alive is exactly the leak this cleanup exists for.
     killPty(instance.pty);
-    const survivors = killPids(descendants);
-    if (survivors.length) {
-      console.info(`[stop ${instance.id}] force-killed ${survivors.length} orphan descendant(s)`);
-    }
+    cleanExited(instance, saveTrackedPids, table, descendants);
     scheduleOrphanSweep();
   }, graceMs);
 }
@@ -739,12 +769,12 @@ const InstanceManager = {
     } catch (e) { /* ignore */ }
 
     const { pid } = instance.pty;
-    if (!pid) {
+    if (!pid && !instance.trackedPids?.length) {
       terminate(instance, [], KILL_GRACE_MS);
     } else if (Array.isArray(table)) {
-      terminate(instance, descendantsOf(pid, table), KILL_GRACE_MS);
+      terminate(instance, table, KILL_GRACE_MS);
     } else {
-      (table || readProcessTableAsync()).then(t => terminate(instance, descendantsOf(pid, t), 0));
+      (table || readProcessTableAsync()).then(t => terminate(instance, t, 0));
     }
     return true;
   },
@@ -758,6 +788,15 @@ const InstanceManager = {
     instance.status = 'exited';
     LabAuth.revokeServiceToken(instance.id);
     stopWslProcesses(instance);
+    if (!instance.executionProfileId) {
+      // Children started after the last sample are caught from the live table: on Windows
+      // they still name the dead root as parent. Only while no other process holds that PID.
+      const rootPid = instance.pty?.pid;
+      readProcessTableAsync().then(table => {
+        const snapshot = rootPid && !table.some(p => p.pid === rootPid) ? descendantsOf(rootPid, table) : [];
+        return cleanExited(instance, saveTrackedPids, table, snapshot);
+      }).catch(err => console.error(`[exit ${instance.id}] cleanup failed:`, err.message));
+    }
     persist(instance, () => InstanceStore.updateRecord(instanceId, {
       status: 'exited', pendingInput: null, ...(resumeError && { resumeError }),
     }));
@@ -956,13 +995,16 @@ const InstanceManager = {
     return stoppedIds;
   },
 
-  // Called once at backend startup; runs in the background. This install's MCP servers
+  // Called once at backend startup. This install's MCP servers
   // (and ownerless chrome-devtools-mcp) are leftovers — every descendant of this backend
   // is protected, so instances started meanwhile are safe. So are WSL programs of
   // terminals from a run that was killed or crashed (a reboot already stopped WSL).
-  sweepStartupOrphans() {
+  async sweepStartupOrphans() {
     // Runs before any card is started. Restrict cleanup to this install's named service cgroups.
     sweepProfileServices(SystemSettingsServices.getSettings());
+    // Finish before a resume or the MCP sweep can act on the same processes.
+    await cleanStartup(InstanceStore)
+      .catch(err => console.error('[startup] tracked PID cleanup failed:', err.message));
     sweepMcpOrphansAsync({ getExcludeRootPids: () => [process.pid] })
       .then(swept => {
         if (swept.length) console.info(`[startup] swept ${swept.length} orphan MCP process(es):`, swept.map(o => o.pid).join(', '));

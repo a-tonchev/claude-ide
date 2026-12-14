@@ -61,8 +61,26 @@ const InstanceStore = {
     await records().updateOne({ _id: id }, { $set: { ...fields, updatedAt: new Date() } });
   },
 
+  async saveTrackedPids(instance, trackedPids) {
+    const filter = { _id: instance.id };
+    if (instance.type === 'terminal') {
+      filter.type = 'terminal';
+      if (!trackedPids.length) return records().deleteOne(filter);
+      return records().updateOne(filter, { $set: { trackedPids } }, { upsert: true });
+    }
+    // A resumed instance can reuse the id before the old exit cleanup finishes.
+    filter.startedAt = instance.startedAt;
+    return records().updateOne(filter, { $set: { trackedPids } });
+  },
+
+  trackedRecords() {
+    return records().find({ 'trackedPids.0': { $exists: true }, executionProfileId: null }, {
+      projection: { type: 1, startedAt: 1, trackedPids: 1 },
+    }).toArray();
+  },
+
   getRecord(id) {
-    return records().findOne({ _id: id });
+    return records().findOne({ _id: id, type: { $ne: 'terminal' } }, { projection: { trackedPids: 0 } });
   },
 
   // Deletes the record, its messages and its attachments. A saved record is left alone
@@ -100,7 +118,9 @@ const InstanceStore = {
   // The records that aren't running, plus every saved one (running or not), with their
   // message count, most recently active first.
   async listRecords(runningIds = []) {
-    const docs = await records().find({ $or: [{ _id: { $nin: runningIds } }, { saved: true }] }).toArray();
+    const docs = await records().find({
+      type: { $ne: 'terminal' }, $or: [{ _id: { $nin: runningIds } }, { saved: true }],
+    }, { projection: { trackedPids: 0 } }).toArray();
     if (!docs.length) return [];
     const stats = await messages().aggregate([
       { $match: { instanceId: { $in: docs.map(d => d._id) } } },
