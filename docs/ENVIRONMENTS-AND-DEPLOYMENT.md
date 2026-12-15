@@ -1,6 +1,6 @@
 # Claude IDE: environments, deployment and update recovery
 
-Operational reference, verified **2026-10-27**. Update the dated release record after the next
+Operational reference, verified **2026-10-27**; Lab release record updated **2026-12-15**. Update the dated release record after the next
 deployment; do not infer the running version from the branch name. This document contains
 paths and configuration contracts, never passwords, connection strings or session tokens.
 
@@ -96,7 +96,39 @@ Changing this branding needs only a frontend build and static deployment. **No b
 restart or new database settings are needed.** Browser tabs adopt it after Update/reload;
 already-installed app names/icons can follow the browser/OS manifest update schedule.
 
-## Verified release record — 2026-10-27
+## Verified release record — 2026-12-15
+
+Full backend + UI release of `master` (owner-authorized; all Lab IDE instances were stopped).
+
+| Item | Verified value |
+|---|---|
+| Application commit (backend and UI) | `d5f0717` |
+| Release | `/srv/metrik-lab/releases/ide-unified-d5f0717` |
+| `current` and `ui-current` | both → `/srv/metrik-lab/releases/ide-unified-d5f0717` |
+| Main UI script | `/static/index-CrKwJJR4.js` (older hashed assets copied alongside) |
+| Served HTML SHA-256 | `78a6d949affa96a0bcf9050853c74d6ca9858747dee7839a09c3ca06b9a9db55` |
+| Archives SHA-256 | source `3cb64652…94829949db`, UI build `7fc741e8…b08421` |
+| Previous backend / UI | `ide-unified-c55bb56` / `ide-ui-3b80325` |
+| Deployment rollback files | `/srv/metrik-lab/deploy-backups/unified-d5f0717` (`nginx`, `profiles.json`, `runner`, `frontend.env`, `previous-release`, `previous-ui-release`, `backend-pid`) |
+| Windows live | Intentionally not deployed or restarted |
+
+Included since `c55bb56`: environment branding (`a8e81bb`), Claude Code session names from the
+IDE title (`f2c6609`, automatic `/rename` later disabled in `ca448bf`), descendant PID tracking
+for non-profile instances (`0f747db`), Claude/Codex switch without execution profiles
+(`d601d55`), MCP token only when lab auth issued one (`6369df8`). No dependency, runner or
+Nginx change: backend `node_modules` reused from `c55bb56`; the runner hash matched the
+installed one; MCP config regenerated as root. UI built in WSL from `git archive` of `d5f0717`
+with the Lab overrides above.
+
+Verified: 75 JS tests in WSL, 11 Python tests on Linux and 70/71 JS tests on the host (the
+remaining one needs frontend dev dependencies, absent on the host by design); `nginx -t`;
+service active, `NRestarts=0`; anonymous session `ok: true, enabled: true, user: null`;
+protected route 401 anonymously; new and retained JS 200, source map 404, worker
+`no-cache, no-store`; login page renders as `Claude IDE · Lab` without console errors
+(not logged in). Rollback: repoint `current` and `ui-current` to the previous releases
+above and restart only `claude-ide-lab.service`.
+
+## Previous release record — 2026-10-27
 
 | Item | Verified value |
 |---|---|
