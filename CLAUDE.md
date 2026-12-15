@@ -39,8 +39,8 @@ an untitled one keeps Claude's default. A rename (dashboard or the instance's ow
 can't answer an open prompt: during startup (`running`), `waiting`, `plan_ready` or while a user
 message is being submitted it waits for the next status change. Clearing the title renames to the
 project name. Claude only; Codex titles stay dashboard-only.
-Since 2026-12-14 this automatic  is off ( in ):
-a title change no longer renames the running session; launch-time naming () is unchanged.
+Since 2026-12-14 this automatic `/rename` is off (`AUTO_SESSION_RENAME` in `wsHandler/WsHandler.js`):
+a title change no longer renames the running session; launch-time naming (`-n`) is unchanged.
 
 ### Launch Flags
 User-defined checkboxes shown when launching a Claude instance (Settings → Launch Flags). Each is a
