@@ -433,9 +433,17 @@ const renameRetry = new Map();
 // The IDE title is the Claude Code session name (seen by other sessions in ListAgents).
 // The model can't run /rename itself, so the backend types it, but only when typed text
 // can't answer an open prompt; otherwise the rename waits (see renameStep).
+// Off since 2026-12-14 (Тони renames sessions himself): a title change no longer types /rename.
+// Set to true to bring the automatic rename back; launch-time naming (`claude -n`) is unchanged.
+const AUTO_SESSION_RENAME = false;
+
 function flushSessionRename(instanceId) {
   const instance = InstanceManager.get(instanceId);
   if (!instance?.pendingSessionName) return;
+  if (!AUTO_SESSION_RENAME) {
+    instance.pendingSessionName = null;
+    return;
+  }
   const step = renameStep({
     pendingName: instance.pendingSessionName,
     status: instance.status,
